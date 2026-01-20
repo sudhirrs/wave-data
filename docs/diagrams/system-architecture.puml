@@ -1,0 +1,114 @@
+@startuml system-architecture
+!define RECTANGLE class
+
+skinparam componentStyle rectangle
+skinparam backgroundColor #FEFEFE
+skinparam component {
+    BackgroundColor<<cli>> #E3F2FD
+    BackgroundColor<<orchestration>> #FFF3E0
+    BackgroundColor<<provider>> #E8F5E9
+    BackgroundColor<<data>> #F3E5F5
+    BackgroundColor<<storage>> #FCE4EC
+    BorderColor #424242
+    FontSize 11
+}
+
+package "CLI Layer" <<cli>> {
+    [cli.py\nClick Framework] as CLI
+}
+
+package "Orchestration Layer" <<orchestration>> {
+    [retriever.py\nWaveDataRetriever] as Retriever
+}
+
+package "Provider Layer" <<provider>> {
+    [base.py\nAbstract Provider] as Base
+    [copernicus.py\nCopernicusProvider] as Copernicus
+    [era5.py\nERA5Provider] as ERA5
+    [factory.py\nProviderFactory] as Factory
+}
+
+package "Data Layer" <<data>> {
+    [models.py\nPydantic Models] as Models
+    component "WaveDataRequest" as Request
+    component "DatasetManifest" as Manifest
+    component "AssetLocation" as Location
+    component "WaveVariables" as Variables
+}
+
+package "Storage Layer" <<storage>> {
+    [storage.py\nS3StorageManager] as S3Storage
+    [location.py\nLocationManager] as LocationMgr
+    database "S3 / LocalStack" as S3
+    database "Location Registry" as LocationDB
+}
+
+package "External Services" {
+    cloud "Copernicus Marine\nService" as CopernicusAPI
+    cloud "CDS API\n(ERA5)" as CDSAPI
+}
+
+package "Configuration" {
+    [config.py\nSettings] as Config
+}
+
+' Connections - CLI to Orchestration
+CLI --> Retriever : fetch_wave_data()
+CLI --> LocationMgr : register/list locations
+CLI --> S3Storage : upload/download
+
+' Orchestration to Provider
+Retriever --> Factory : get_provider()
+Factory --> Base : implements
+Base <|-- Copernicus
+Base <|-- ERA5
+
+' Orchestration to Storage
+Retriever --> LocationMgr : load_location()
+Retriever --> S3Storage : upload_dataset()
+
+' Provider to External
+Copernicus --> CopernicusAPI : copernicusmarine CLI
+ERA5 --> CDSAPI : CDS API client
+
+' Data Models
+Retriever ..> Request : uses
+Retriever ..> Manifest : creates
+Retriever ..> Location : loads
+Copernicus ..> Variables : maps
+
+' Storage
+S3Storage --> S3 : boto3
+LocationMgr --> LocationDB : parquet files
+
+' Configuration
+Config ..> CLI
+Config ..> Retriever
+Config ..> S3Storage
+Config ..> Copernicus
+
+note right of Retriever
+  Orchestrates complete
+  fetch workflow:
+  1. Load location
+  2. Select provider
+  3. Extract data
+  4. Perform QC
+  5. Generate manifest
+  6. Save with checksums
+end note
+
+note right of Factory
+  Selects provider based
+  on region policy:
+  - BRAZIL_DEFAULT → Copernicus Global
+  - NORTHSEA_DEFAULT → Copernicus NWS
+  - Can override manually
+end note
+
+note bottom of S3Storage
+  Auto-detects LocalStack
+  for development
+end note
+
+@enduml

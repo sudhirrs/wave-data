@@ -1,0 +1,121 @@
+@startuml data-flow
+!theme plain
+skinparam backgroundColor #FEFEFE
+skinparam activityBackgroundColor #E3F2FD
+skinparam activityBorderColor #1976D2
+skinparam activityStartColor #4CAF50
+skinparam activityEndColor #F44336
+skinparam activityBarColor #FF9800
+skinparam activityDiamondBackgroundColor #FFF3E0
+skinparam activityDiamondBorderColor #F57C00
+
+start
+
+:User invokes CLI command;
+note right
+  wave-data fetch \\
+    --asset-id FPSO-BR-MERO-001 \\
+    --riser-id RISER-PROD-01 \\
+    --region brazil \\
+    --start-date 2022-01-01 \\
+    --end-date 2022-03-31
+end note
+
+:Parse arguments;
+:Build WaveDataRequest;
+
+:Load location from registry;
+note right
+  LocationManager.load_location()
+  Returns AssetLocation with
+  coordinates and metadata
+end note
+
+:Select provider via factory;
+note right
+  Based on region policy:
+  brazil → Copernicus Global
+end note
+
+partition "Data Extraction" {
+  :Build provider-specific command;
+  note right
+    copernicusmarine subset \\
+      --dataset-id <product> \\
+      --variable VHM0 \\
+      --variable VMDR \\
+      ... (coordinates, dates)
+  end note
+  
+  :Download spatial box to temp file;
+  :Load with xarray;
+  
+  if (Extraction method?) then (nearest)
+    :Extract nearest grid point;
+  else (bilinear)
+    :Bilinear interpolation;
+  endif
+  
+  :Save 1D time series;
+  :Clean up temp file;
+}
+
+partition "Quality Control" {
+  :Check for missing values;
+  :Detect time gaps;
+  :Validate value ranges;
+  note right
+    Hs: 0-30m
+    Direction: 0-360°
+    Period: 1-30s
+  end note
+  :Flag suspicious values;
+}
+
+partition "Manifest Generation" {
+  :Compute file checksums (SHA-256);
+  :Build temporal coverage metadata;
+  :Build spatial coverage metadata;
+  :Create variable mappings;
+  :Add QC results;
+  :Add provider attribution;
+  :Generate unique dataset ID;
+}
+
+partition "Storage" {
+  :Create partitioned directory structure;
+  note right
+    data/raw/source=metocean/
+      provider=copernicus_global/
+        asset_id=FPSO-BR-MERO-001/
+          riser_id=RISER-PROD-01/
+            coverage_start=2022-01-01/
+              coverage_end=2022-03-31/
+  end note
+  
+  :Write NetCDF file (original/);
+  :Write manifest JSON (manifest/);
+  :Write checksums file (checksums/);
+}
+
+if (Upload to S3?) then (yes)
+  partition "S3 Upload" {
+    :Upload NetCDF file;
+    :Upload manifest;
+    :Upload checksums;
+  }
+else (no)
+  :Skip S3 upload;
+endif
+
+:Display summary to user;
+note right
+  ✓ Data retrieval completed!
+    Dataset ID: FPSO-BR-MERO-001_...
+    Records: 713 (100.0% complete)
+    Hs range: 0.72 - 3.41 m
+end note
+
+stop
+
+@enduml

@@ -1,0 +1,107 @@
+@startuml fetch-sequence
+!theme plain
+skinparam backgroundColor #FEFEFE
+skinparam sequenceMessageAlign center
+skinparam sequenceParticipantBackgroundColor #E3F2FD
+skinparam sequenceLifeLineBorderColor #1976D2
+skinparam sequenceArrowColor #424242
+
+actor User
+participant "CLI\n(cli.py)" as CLI
+participant "WaveDataRetriever\n(retriever.py)" as Retriever
+participant "LocationManager\n(location.py)" as LocationMgr
+participant "ProviderFactory\n(factory.py)" as Factory
+participant "CopernicusProvider\n(copernicus.py)" as Provider
+participant "Copernicus Marine\nService API" as API
+participant "S3StorageManager\n(storage.py)" as S3
+
+User -> CLI: wave-data fetch --asset-id ... --start-date ...
+activate CLI
+
+CLI -> CLI: Parse arguments
+CLI -> CLI: Build WaveDataRequest
+
+CLI -> Retriever: fetch_wave_data(request)
+activate Retriever
+
+Retriever -> LocationMgr: load_location(asset_id, riser_id, version="latest")
+activate LocationMgr
+LocationMgr -> LocationMgr: Read location.parquet
+LocationMgr --> Retriever: AssetLocation
+deactivate LocationMgr
+
+Retriever -> Factory: get_provider(region_policy, override)
+activate Factory
+Factory -> Factory: Map policy to provider
+Factory -> Provider: new CopernicusProvider(Provider.COPERNICUS_GLOBAL)
+activate Provider
+Factory --> Retriever: provider instance
+deactivate Factory
+
+Retriever -> Retriever: Create output directory structure
+note right
+  data/raw/source=metocean/
+    provider=copernicus_global/
+      asset_id=FPSO-BR-MERO-001/
+        riser_id=RISER-PROD-01/
+          coverage_start=2022-01-01/
+            coverage_end=2022-03-31/
+end note
+
+Retriever -> Provider: extract_point_data(\n  product_id, lat, lon,\n  start_time, end_time,\n  variables, output_path,\n  extraction_method)
+
+Provider -> Provider: Build copernicusmarine command
+note right
+  copernicusmarine subset \\
+    --dataset-id cmems_mod_glo_wav_my_0.2deg_PT3H-i \\
+    --variable VHM0 --variable VMDR ... \\
+    --minimum-longitude -42.35627 \\
+    --maximum-longitude -42.15627 \\
+    --minimum-latitude -24.68366 \\
+    --maximum-latitude -24.48366 \\
+    --start-datetime 2022-01-01 \\
+    --end-datetime 2022-03-31 \\
+    --output-filename wave_data_temp.nc \\
+    --username <user> --password <pass>
+end note
+
+Provider -> API: subprocess.run(copernicusmarine_cmd)
+activate API
+API --> Provider: Download spatial box (~20KB)
+deactivate API
+
+Provider -> Provider: Load with xarray
+Provider -> Provider: Extract nearest point\n(lat=-24.6, lon=-42.2)
+Provider -> Provider: Save 1D time series
+Provider -> Provider: Clean up temp file
+
+Provider --> Retriever: extraction_metadata\n{records_retrieved: 713,\n actual_start: 2022-01-01,\n actual_end: 2022-03-31}
+deactivate Provider
+
+Retriever -> Retriever: Load NetCDF with xarray
+Retriever -> Retriever: Perform quality control:\n- Check missing values\n- Detect time gaps\n- Validate ranges\n- Flag suspicious values
+
+Retriever -> Retriever: Compute checksums (SHA-256)
+Retriever -> Retriever: Build DatasetManifest:\n- Temporal coverage\n- Spatial coverage\n- Variables\n- QC results\n- Attribution
+
+Retriever -> Retriever: Write manifest JSON
+Retriever -> Retriever: Write checksums file
+
+alt Upload to S3
+    Retriever -> S3: upload_dataset(dataset_dir)
+    activate S3
+    S3 -> S3: Upload wave_data.nc
+    S3 -> S3: Upload dataset_manifest.json
+    S3 -> S3: Upload sha256sums.txt
+    S3 --> Retriever: Upload complete
+    deactivate S3
+end
+
+Retriever --> CLI: DatasetManifest
+deactivate Retriever
+
+CLI -> CLI: Format summary
+CLI --> User: ✓ Data retrieval completed!\n  Dataset ID: ...\n  Records: 713 (100.0% complete)\n  Hs range: 0.72 - 3.41 m
+deactivate CLI
+
+@enduml

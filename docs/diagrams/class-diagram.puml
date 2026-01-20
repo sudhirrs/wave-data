@@ -1,0 +1,224 @@
+@startuml class-diagram
+!theme plain
+skinparam backgroundColor #FEFEFE
+skinparam classBackgroundColor #E3F2FD
+skinparam classBorderColor #1976D2
+skinparam class {
+    BackgroundColor<<enum>> #FFF3E0
+    BackgroundColor<<abstract>> #E8F5E9
+}
+
+' Enums
+enum RegionPolicy <<enum>> {
+    BRAZIL_DEFAULT
+    NORTHSEA_DEFAULT
+}
+
+enum Provider <<enum>> {
+    COPERNICUS_GLOBAL
+    COPERNICUS_NWS
+    ERA5
+}
+
+enum ExtractionMethod <<enum>> {
+    NEAREST
+    BILINEAR
+}
+
+enum LocationType <<enum>> {
+    STATIC_POINT
+    DYNAMIC
+    TRAJECTORY
+}
+
+' Core Models
+class WaveDataRequest {
+    + asset_id: str
+    + riser_id: str
+    + installation_date: datetime
+    + location_ref: str = "latest"
+    + region_policy: RegionPolicy
+    + provider_override: Optional[Provider]
+    + time_end_override: Optional[datetime]
+    + extraction_method: ExtractionMethod
+    + include_partitions: bool
+}
+
+class AssetLocation {
+    + asset_id: str
+    + riser_id: str
+    + location_type: LocationType
+    + lat: float
+    + lon: float
+    + location_valid_from: pd.Timestamp
+    + location_valid_to: Optional[pd.Timestamp]
+    + uncertainty_radius_m: float
+    + source: str
+    + location_version: str
+    + approval_by: Optional[str]
+    + approval_date: Optional[pd.Timestamp]
+}
+
+class WaveVariables {
+    + hs: str
+    + direction: str
+    + period: str
+    + period_type: str
+    + wind_sea_hs: Optional[str]
+    + swell_hs: Optional[str]
+    + wind_sea_direction: Optional[str]
+    + swell_direction: Optional[str]
+}
+
+class SpatialCoverage {
+    + lat: float
+    + lon: float
+    + extraction_method: ExtractionMethod
+    + grid_resolution: str
+    + bounding_box: Optional[dict]
+}
+
+class TemporalCoverage {
+    + start_time: datetime
+    + end_time: datetime
+    + timezone: str
+    + temporal_resolution: str
+    + total_records: int
+    + missing_records: int
+    + completeness_pct: float
+}
+
+class QualityControl {
+    + missing_fraction: float
+    + time_gaps: list[dict]
+    + suspicious_values: dict[str, Any]
+    + range_checks: dict[str, dict]
+}
+
+class DatasetManifest {
+    + asset_id: str
+    + riser_id: str
+    + provider: Provider
+    + product_id: str
+    + product_version: str
+    + dataset_id: str
+    + temporal_coverage: TemporalCoverage
+    + spatial_coverage: SpatialCoverage
+    + variables: WaveVariables
+    + request_parameters: dict
+    + retrieval_tool_version: str
+    + retrieval_timestamp: datetime
+    + location_version_used: str
+    + files: list[dict[str, Any]]
+    + quality_control: Optional[QualityControl]
+    + attribution: dict[str, Any]
+}
+
+class LocationManifest {
+    + asset_id: str
+    + location_version: str
+    + created_at: datetime
+    + approved_by: Optional[str]
+    + approved_at: Optional[datetime]
+    + total_records: int
+    + files: list[dict[str, Any]]
+    + checksums: dict[str, str]
+}
+
+' Provider Classes
+abstract class WaveDataProvider <<abstract>> {
+    + provider: Provider
+    + {abstract} extract_point_data(): dict
+}
+
+class CopernicusProvider {
+    + product_id: str
+    + extract_point_data(): dict
+    - _build_command(): list[str]
+    - _execute_command(): subprocess.CompletedProcess
+}
+
+class ERA5Provider {
+    + product_id: str
+    + extract_point_data(): dict
+}
+
+' Manager Classes
+class WaveDataRetriever {
+    + fetch_wave_data(request: WaveDataRequest): DatasetManifest
+    - _perform_quality_control(): QualityControl
+    - _compute_checksum(): str
+}
+
+class LocationManager {
+    + base_dir: Path
+    + register_location(location: AssetLocation): Path
+    + load_location(asset_id, riser_id, version): AssetLocation
+    + list_locations(): list[dict]
+    - _generate_version(): str
+}
+
+class S3StorageManager {
+    + bucket_name: str
+    + s3_client: boto3.client
+    + upload_dataset(local_dir: Path): None
+    + download_dataset(dataset_id: str, local_dir: Path): None
+    + list_datasets(prefix: str): list[dict]
+}
+
+class ProviderFactory {
+    + {static} get_provider(policy: RegionPolicy, override: Optional[Provider]): WaveDataProvider
+}
+
+' Relationships
+WaveDataRequest --> RegionPolicy
+WaveDataRequest --> Provider
+WaveDataRequest --> ExtractionMethod
+
+AssetLocation --> LocationType
+
+DatasetManifest *-- TemporalCoverage
+DatasetManifest *-- SpatialCoverage
+DatasetManifest *-- WaveVariables
+DatasetManifest *-- QualityControl
+DatasetManifest --> Provider
+
+SpatialCoverage --> ExtractionMethod
+
+WaveDataProvider <|-- CopernicusProvider
+WaveDataProvider <|-- ERA5Provider
+WaveDataProvider --> Provider
+
+WaveDataRetriever ..> WaveDataRequest : uses
+WaveDataRetriever ..> DatasetManifest : creates
+WaveDataRetriever ..> LocationManager : uses
+WaveDataRetriever ..> ProviderFactory : uses
+WaveDataRetriever ..> S3StorageManager : uses
+
+LocationManager ..> AssetLocation : manages
+LocationManager ..> LocationManifest : creates
+
+ProviderFactory ..> WaveDataProvider : creates
+
+note right of WaveDataProvider
+  Abstract base class
+  implementing Strategy pattern.
+  Each provider implements
+  extract_point_data() differently.
+end note
+
+note right of WaveDataRetriever
+  Orchestrates the complete
+  fetch workflow. Single entry
+  point for all data retrieval.
+end note
+
+note bottom of DatasetManifest
+  Complete provenance tracking:
+  - Who, what, when, where
+  - Quality metrics
+  - File checksums
+  - Provider attribution
+end note
+
+@enduml

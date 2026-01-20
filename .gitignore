@@ -1,0 +1,17 @@
+data/
+.cache/
+*.pyc
+__pycache__/
+*.egg-info/
+dist/
+build/
+.venv/
+.env
+*.nc
+*.parquet
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+*.log
+localstack-data/
+docker-compose.override.yml

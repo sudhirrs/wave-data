@@ -1,0 +1,122 @@
+@startuml storage-structure
+!theme plain
+skinparam backgroundColor #FEFEFE
+skinparam folderBackgroundColor #E3F2FD
+skinparam fileBorderColor #1976D2
+skinparam folderBorderColor #1976D2
+
+folder "data/" {
+    folder "raw/" {
+        folder "source=metocean/" {
+            folder "provider=copernicus_global/" {
+                folder "asset_id=FPSO-BR-MERO-001/" {
+                    folder "riser_id=RISER-PROD-01/" {
+                        folder "coverage_start=2022-01-01/" {
+                            folder "coverage_end=2022-03-31/" {
+                                folder "original/" {
+                                    file "wave_data.nc" as nc1
+                                }
+                                folder "manifest/" {
+                                    file "dataset_manifest.json" as manifest1
+                                }
+                                folder "checksums/" {
+                                    file "sha256sums.txt" as checksums1
+                                }
+                            }
+                            folder "coverage_end=2022-06-30/" {
+                                file "..." as dots1
+                            }
+                        }
+                    }
+                    folder "riser_id=RISER-PROD-02/" {
+                        file "..." as dots2
+                    }
+                }
+                folder "asset_id=FPSO-BR-MERO-002/" {
+                    file "..." as dots3
+                }
+            }
+            folder "provider=era5/" {
+                file "..." as dots4
+            }
+        }
+    }
+    
+    folder "locations/" {
+        folder "asset_id=FPSO-BR-MERO-001/" {
+            folder "riser_id=RISER-PROD-01/" {
+                folder "version=v20251229-001/" {
+                    file "location.parquet" as loc1
+                    file "location_manifest.json" as locmanifest1
+                }
+                folder "version=v20251229-002/" {
+                    file "location.parquet" as loc2
+                    file "location_manifest.json" as locmanifest2
+                }
+            }
+        }
+    }
+}
+
+note right of nc1
+  NetCDF4 file with wave data:
+  - Dimensions: time (713)
+  - Variables: VHM0, VMDR, VTM10,
+    VHM0_WW, VHM0_SW1
+  - Size: ~40 KB
+  - 3-hourly data for 90 days
+end note
+
+note right of manifest1
+  Complete dataset metadata:
+  {
+    "dataset_id": "FPSO-BR-MERO-001_...",
+    "provider": "copernicus_global",
+    "temporal_coverage": {...},
+    "spatial_coverage": {...},
+    "variables": {...},
+    "quality_control": {...},
+    "files": [{"path": "...", "checksum": "..."}],
+    "attribution": {...}
+  }
+end note
+
+note right of checksums1
+  SHA-256 checksums for integrity:
+  616e3ea29449320f... original/wave_data.nc
+  
+  Used for:
+  - Verify downloads
+  - Detect corruption
+  - S3 upload validation
+end note
+
+note right of loc1
+  Parquet file with location data:
+  - asset_id, riser_id
+  - lat, lon coordinates
+  - valid_from, valid_to dates
+  - uncertainty_radius_m
+  - source, approval info
+  
+  Versioned for audit trail
+end note
+
+note bottom of "data/"
+  **Partition Strategy:**
+  
+  1. source: Data type (metocean, meteo, etc.)
+  2. provider: Data source (copernicus_global, era5, etc.)
+  3. asset_id: Asset identifier
+  4. riser_id: Riser identifier
+  5. coverage_start: Dataset start date
+  6. coverage_end: Dataset end date
+  
+  **Benefits:**
+  - Efficient queries by asset/date
+  - S3-compatible (works with Athena, Spark)
+  - Easy cleanup and archival
+  - Natural data organization
+end note
+
+@enduml
